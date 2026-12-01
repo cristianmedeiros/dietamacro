@@ -1,0 +1,397 @@
+rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model — DietaMacro
+// ===============================================================
+//
+// Strict per-user ownership model. No admin roles, no cross-user
+// sharing, and no public read access. Every document lives under
+// /users/{uid} and is accessible only to the authenticated owner.
+//
+// 1. Collection: /users/{uid}
+//    Document ID: Firebase Auth UID (string, 1..128 chars)
+//    Fields:
+//      - uid: string (required, immutable, must equal {uid} and request.auth.uid)
+//      - email: string | null (optional, valid email format, <= 254 chars)
+//      - displayName: string | null (optional, 0..150 chars)
+//      - theme: string (required, 'light' | 'dark')
+//      - activePresetId: string (required, 1..100 chars)
+//      - targets: map (required, exact keys: kcal, p, c, f, fiber, sodium, waterMl, steps; all numbers >= 0)
+//      - goalPresets: list (required, size <= 30)
+//      - anamnese: map (required, keys <= 50)
+//      - generatedPlan: map (required, keys <= 40)
+//      - fasting: map (required, exact keys: isActive, windowLabel, targetHours, startedAt, streakCount, completedSessions)
+//      - hasCompletedOnboarding: bool (optional)
+//      - updatedAt: string (ISO 8601) | timestamp (required)
+//
+// 2. Collection: /users/{uid}/days/{date}
+//    Document ID: YYYY-MM-DD (regex ^\d{4}-\d{2}-\d{2}$)
+//    Fields:
+//      - date: string (required, immutable, must equal {date})
+//      - activePresetId: string (required, 1..100 chars)
+//      - meals: map (required, exact keys: breakfast, lunch, snack, dinner; each list size <= 60)
+//      - waterMl: number (required, 0..25000)
+//      - steps: number (required, 0..300000)
+//      - weightKg: number | null (optional, 20..400)
+//      - checklist: map (required, exact keys: shotMatinal, creatina, treino, aguaMeta; all bool)
+//      - updatedAt: string (ISO 8601) | timestamp (required)
+//
+// 3. Collection: /users/{uid}/customFoods/{foodId}
+//    Document ID: custom food identifier (string, 1..128 chars)
+//    Fields:
+//      - id: string (required, immutable, must equal {foodId})
+//      - name: string (required, 1..150 chars)
+//      - category: string (required, 1..60 chars)
+//      - baseQty: number (required, > 0 and <= 100000)
+//      - unit: string (required, 1..30 chars)
+//      - step: number (required, > 0 and <= 10000)
+//      - householdMeasure: string | null (optional, 0..150 chars)
+//      - kcal: number (required, 0..100000)
+//      - p: number (required, 0..10000)
+//      - c: number (required, 0..10000)
+//      - f: number (required, 0..10000)
+//      - fiber: number | null (optional, 0..10000)
+//      - sodium: number | null (optional, 0..1000000)
+//      - cholesterol: number | null (optional, 0..100000)
+//      - source: string (required, 1..40 chars)
+//      - updatedAt: string (ISO 8601) | timestamp (required)
+//
+// 4. Collection: /users/{uid}/billing/{docId}
+//    Document ID: billing document identifier (e.g., 'subscription')
+//    Access: Read-only for the authenticated owner; all client writes
+//            (create, update, delete) are denied. Managed exclusively
+//            by backend webhooks / Admin SDK / Service Account.
+//
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(uid) {
+      return isAuthenticated() && request.auth.uid == uid;
+    }
+
+    function uidUnchanged(uid) {
+      return request.resource.data.uid == uid &&
+        request.resource.data.uid == request.auth.uid;
+    }
+
+    function uidNotModified() {
+      return request.resource.data.uid == resource.data.uid;
+    }
+
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isNumber(val) {
+      return val is int || val is float;
+    }
+
+    function isValidNumberRange(val, minVal, maxVal) {
+      return isNumber(val) && val >= minVal && val <= maxVal;
+    }
+
+    function isOptionalNullableNumberRange(data, field, minVal, maxVal) {
+      return !(field in data) ||
+        data[field] == null ||
+        isValidNumberRange(data[field], minVal, maxVal);
+    }
+
+    function isValidString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isOptionalNullableString(data, field, minLen, maxLen) {
+      return !(field in data) ||
+        data[field] == null ||
+        isValidString(data[field], minLen, maxLen);
+    }
+
+    function isValidEmail(email) {
+      return email is string &&
+        email.size() <= 254 &&
+        email.matches("^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$");
+    }
+
+    function isOptionalNullableEmail(data, field) {
+      return !(field in data) ||
+        data[field] == null ||
+        isValidEmail(data[field]);
+    }
+
+    function isValidIsoDateString(dateStr) {
+      return dateStr is string &&
+        dateStr.size() >= 10 &&
+        dateStr.size() <= 40 &&
+        dateStr.matches("^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}.*Z?$");
+    }
+
+    function isValidUpdatedAt(val) {
+      return val is timestamp || isValidIsoDateString(val);
+    }
+
+    function isValidIsoDateId(dateId) {
+      return dateId is string && dateId.matches("^\\d{4}-\\d{2}-\\d{2}$");
+    }
+
+    function isValidList(val, maxSize) {
+      return val is list && val.size() <= maxSize;
+    }
+
+    // ===============================================================
+    // Domain Validators (Used in BOTH create and update)
+    // ===============================================================
+
+    function isValidTargets(targets) {
+      let targetKeys = ['kcal', 'p', 'c', 'f', 'fiber', 'sodium', 'waterMl', 'steps'];
+      return targets is map &&
+        targets.keys().hasOnly(targetKeys) &&
+        targets.keys().hasAll(targetKeys) &&
+        isValidNumberRange(targets.kcal, 0, 20000) &&
+        isValidNumberRange(targets.p, 0, 1000) &&
+        isValidNumberRange(targets.c, 0, 3000) &&
+        isValidNumberRange(targets.f, 0, 1000) &&
+        isValidNumberRange(targets.fiber, 0, 500) &&
+        isValidNumberRange(targets.sodium, 0, 50000) &&
+        isValidNumberRange(targets.waterMl, 0, 25000) &&
+        isValidNumberRange(targets.steps, 0, 300000);
+    }
+
+    function isValidFasting(fasting) {
+      let fastingKeys = [
+        'isActive',
+        'windowLabel',
+        'targetHours',
+        'startedAt',
+        'streakCount',
+        'completedSessions'
+      ];
+      return fasting is map &&
+        fasting.keys().hasOnly(fastingKeys) &&
+        fasting.keys().hasAll(fastingKeys) &&
+        fasting.isActive is bool &&
+        fasting.windowLabel in ['14:10', '16:8', '18:6', '20:4', 'custom'] &&
+        isValidNumberRange(fasting.targetHours, 1, 168) &&
+        (fasting.startedAt == null || isValidUpdatedAt(fasting.startedAt)) &&
+        isValidNumberRange(fasting.streakCount, 0, 10000) &&
+        isValidList(fasting.completedSessions, 500);
+    }
+
+    function isValidUserProfile(uid, data) {
+      let allowedKeys = [
+        'uid',
+        'email',
+        'displayName',
+        'theme',
+        'activePresetId',
+        'targets',
+        'goalPresets',
+        'anamnese',
+        'generatedPlan',
+        'fasting',
+        'hasCompletedOnboarding',
+        'updatedAt'
+      ];
+      let requiredKeys = [
+        'uid',
+        'theme',
+        'activePresetId',
+        'targets',
+        'goalPresets',
+        'anamnese',
+        'generatedPlan',
+        'fasting',
+        'updatedAt'
+      ];
+      return hasOnlyAllowedFields(allowedKeys) &&
+        hasRequiredFields(requiredKeys) &&
+        isValidString(data.uid, 1, 128) &&
+        data.uid == uid &&
+        isOptionalNullableEmail(data, 'email') &&
+        isOptionalNullableString(data, 'displayName', 0, 150) &&
+        data.theme in ['light', 'dark'] &&
+        isValidString(data.activePresetId, 1, 100) &&
+        isValidTargets(data.targets) &&
+        isValidList(data.goalPresets, 30) &&
+        data.anamnese is map && data.anamnese.keys().size() <= 50 &&
+        data.generatedPlan is map && data.generatedPlan.keys().size() <= 40 &&
+        isValidFasting(data.fasting) &&
+        (!('hasCompletedOnboarding' in data) || data.hasCompletedOnboarding is bool) &&
+        isValidUpdatedAt(data.updatedAt);
+    }
+
+    function isValidMeals(meals) {
+      let mealKeys = ['breakfast', 'lunch', 'snack', 'dinner'];
+      return meals is map &&
+        meals.keys().hasOnly(mealKeys) &&
+        meals.keys().hasAll(mealKeys) &&
+        isValidList(meals.breakfast, 60) &&
+        isValidList(meals.lunch, 60) &&
+        isValidList(meals.snack, 60) &&
+        isValidList(meals.dinner, 60);
+    }
+
+    function isValidChecklist(checklist) {
+      let checklistKeys = ['shotMatinal', 'creatina', 'treino', 'aguaMeta'];
+      return checklist is map &&
+        checklist.keys().hasOnly(checklistKeys) &&
+        checklist.keys().hasAll(checklistKeys) &&
+        checklist.shotMatinal is bool &&
+        checklist.creatina is bool &&
+        checklist.treino is bool &&
+        checklist.aguaMeta is bool;
+    }
+
+    function isValidDayLog(date, data) {
+      let allowedKeys = [
+        'date',
+        'activePresetId',
+        'meals',
+        'waterMl',
+        'steps',
+        'weightKg',
+        'checklist',
+        'updatedAt'
+      ];
+      let requiredKeys = [
+        'date',
+        'activePresetId',
+        'meals',
+        'waterMl',
+        'steps',
+        'checklist',
+        'updatedAt'
+      ];
+      return isValidIsoDateId(date) &&
+        hasOnlyAllowedFields(allowedKeys) &&
+        hasRequiredFields(requiredKeys) &&
+        data.date is string &&
+        data.date == date &&
+        isValidString(data.activePresetId, 1, 100) &&
+        isValidMeals(data.meals) &&
+        isValidNumberRange(data.waterMl, 0, 25000) &&
+        isValidNumberRange(data.steps, 0, 300000) &&
+        isOptionalNullableNumberRange(data, 'weightKg', 20, 400) &&
+        isValidChecklist(data.checklist) &&
+        isValidUpdatedAt(data.updatedAt);
+    }
+
+    function isValidCustomFood(foodId, data) {
+      let allowedKeys = [
+        'id',
+        'name',
+        'category',
+        'baseQty',
+        'unit',
+        'step',
+        'householdMeasure',
+        'kcal',
+        'p',
+        'c',
+        'f',
+        'fiber',
+        'sodium',
+        'cholesterol',
+        'source',
+        'updatedAt'
+      ];
+      let requiredKeys = [
+        'id',
+        'name',
+        'category',
+        'baseQty',
+        'unit',
+        'step',
+        'kcal',
+        'p',
+        'c',
+        'f',
+        'source',
+        'updatedAt'
+      ];
+      return isValidString(foodId, 1, 128) &&
+        hasOnlyAllowedFields(allowedKeys) &&
+        hasRequiredFields(requiredKeys) &&
+        data.id is string &&
+        data.id == foodId &&
+        isValidString(data.name, 1, 150) &&
+        isValidString(data.category, 1, 60) &&
+        isNumber(data.baseQty) && data.baseQty > 0 && data.baseQty <= 100000 &&
+        isValidString(data.unit, 1, 30) &&
+        isNumber(data.step) && data.step > 0 && data.step <= 10000 &&
+        isOptionalNullableString(data, 'householdMeasure', 0, 150) &&
+        isValidNumberRange(data.kcal, 0, 100000) &&
+        isValidNumberRange(data.p, 0, 10000) &&
+        isValidNumberRange(data.c, 0, 10000) &&
+        isValidNumberRange(data.f, 0, 10000) &&
+        isOptionalNullableNumberRange(data, 'fiber', 0, 10000) &&
+        isOptionalNullableNumberRange(data, 'sodium', 0, 1000000) &&
+        isOptionalNullableNumberRange(data, 'cholesterol', 0, 100000) &&
+        isValidString(data.source, 1, 40) &&
+        isValidUpdatedAt(data.updatedAt);
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    match /users/{uid} {
+      allow read: if isOwner(uid);
+      allow create: if isOwner(uid) &&
+        uidUnchanged(uid) &&
+        isValidUserProfile(uid, request.resource.data);
+      allow update: if isOwner(uid) &&
+        uidNotModified() &&
+        areImmutableFieldsUnchanged(['uid']) &&
+        isValidUserProfile(uid, request.resource.data);
+      allow delete: if isOwner(uid);
+
+      match /days/{date} {
+        allow read: if isOwner(uid);
+        allow create: if isOwner(uid) &&
+          isValidDayLog(date, request.resource.data);
+        allow update: if isOwner(uid) &&
+          areImmutableFieldsUnchanged(['date']) &&
+          isValidDayLog(date, request.resource.data);
+        allow delete: if isOwner(uid);
+      }
+
+      match /customFoods/{foodId} {
+        allow read: if isOwner(uid);
+        allow create: if isOwner(uid) &&
+          isValidCustomFood(foodId, request.resource.data);
+        allow update: if isOwner(uid) &&
+          areImmutableFieldsUnchanged(['id']) &&
+          isValidCustomFood(foodId, request.resource.data);
+        allow delete: if isOwner(uid);
+      }
+
+      match /billing/{docId} {
+        allow read: if isOwner(uid);
+        allow create, update, delete: if false;
+      }
+    }
+
+    // Default deny for all other paths
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

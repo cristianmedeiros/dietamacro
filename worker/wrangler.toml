@@ -1,0 +1,12 @@
+name = "dietamacro-api"
+main = "src/index.ts"
+compatibility_date = "2025-11-01"
+
+[vars]
+FIREBASE_PROJECT_ID = "dietamacro-br"
+# Switch to "https://api.asaas.com/v3" when going live!
+ASAAS_BASE_URL = "https://api-sandbox.asaas.com/v3"
+ALLOWED_ORIGINS = "https://dietamacro-br.web.app,https://dietamacro-br.firebaseapp.com,http://localhost:5173"
+PREMIUM_PRICE_BRL = "19.90"
+# Set to "false" when ready to enforce the R$ 19,90/mês Asaas paywall
+FREE_BETA_UNLOCK_PREMIUM = "true"
