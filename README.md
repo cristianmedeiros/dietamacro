@@ -53,3 +53,7 @@ O DietaMacro funciona **100% offline no modo convidado** por padrão. Para ativa
    ```
 6. Ao entrar pela primeira vez, todos os dados locais do modo convidado são migrados automaticamente para `/users/{uid}` no Firestore.
 
+## Licença
+
+Este projeto está licenciado sob a [Licença Apache 2.0](LICENSE).
+
