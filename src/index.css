@@ -48,6 +48,20 @@
   font-variant-numeric: tabular-nums;
 }
 
+.safe-top {
+  padding-top: max(var(--safe-area-inset-top, 0px), env(safe-area-inset-top, 0px));
+}
+
 .safe-bottom {
-  padding-bottom: max(0.375rem, env(safe-area-inset-bottom));
+  padding-bottom: max(
+    0.5rem,
+    var(--safe-area-inset-bottom, 0px),
+    env(safe-area-inset-bottom, 0px)
+  );
+}
+
+.safe-page-bottom {
+  padding-bottom: calc(
+    5.5rem + max(var(--safe-area-inset-bottom, 0px), env(safe-area-inset-bottom, 0px))
+  );
 }

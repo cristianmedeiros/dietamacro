@@ -123,14 +123,14 @@ export const AiCopilotHeader: React.FC<AiCopilotHeaderProps> = ({
             </div>
           </div>
 
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-1.5 flex-wrap">
             {isNativePlatform && (
               <button
                 type="button"
                 disabled={healthSyncing}
                 onClick={onSyncHealth}
                 title="Sincronizar Health Connect (smart band + balança)"
-                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-[11px] font-bold text-slate-700 dark:text-slate-200 cursor-pointer disabled:opacity-50"
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-[11px] font-bold text-slate-700 dark:text-slate-200 whitespace-nowrap cursor-pointer disabled:opacity-50"
               >
                 {healthSyncing ? (
                   <Loader2 className="w-3 h-3 animate-spin text-emerald-500" />
@@ -145,7 +145,7 @@ export const AiCopilotHeader: React.FC<AiCopilotHeaderProps> = ({
               type="button"
               onClick={onOpenWeeklyCheckin}
               title="Abrir Revisão Semanal Adaptativa"
-              className={`relative inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border text-[11px] font-bold transition-colors cursor-pointer ${
+              className={`relative inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border text-[11px] font-bold whitespace-nowrap transition-colors cursor-pointer ${
                 weeklyCheckinDue
                   ? 'border-emerald-500 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
                   : 'border-transparent bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200'
@@ -162,7 +162,7 @@ export const AiCopilotHeader: React.FC<AiCopilotHeaderProps> = ({
               type="button"
               onClick={onOpenMemory}
               title="Abrir Memória Pessoal editável"
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-[11px] font-bold text-slate-700 dark:text-slate-200 cursor-pointer"
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-[11px] font-bold text-slate-700 dark:text-slate-200 whitespace-nowrap cursor-pointer"
             >
               <Brain className="w-3 h-3 text-emerald-500" />
               <span>Memória</span>
@@ -181,7 +181,7 @@ export const AiCopilotHeader: React.FC<AiCopilotHeaderProps> = ({
                   ? 'Ajuste automático diário ativo (toque para pausar)'
                   : 'Ajuste automático diário pausado (toque para ativar)'
               }
-              className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border text-[11px] font-bold transition-colors cursor-pointer ${
+              className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border text-[11px] font-bold whitespace-nowrap transition-colors cursor-pointer ${
                 autoFlexEnabled
                   ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
                   : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 text-slate-500 dark:text-slate-400'
