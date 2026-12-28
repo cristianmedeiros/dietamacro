@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import {
   Activity,
+  Bell,
   Cloud,
   CloudOff,
   Crown,
@@ -19,7 +20,11 @@ import {
   Upload,
 } from 'lucide-react';
 import type { User } from 'firebase/auth';
-import type { AppState, SubscriptionInfo } from '../types/dietamacro';
+import type {
+  AppState,
+  NotificationPreferences,
+  SubscriptionInfo,
+} from '../types/dietamacro';
 import {
   cancelAsaasSubscription,
   FREE_BETA_MODE,
@@ -40,9 +45,17 @@ interface SettingsViewProps {
   syncStatus: 'local' | 'syncing' | 'synced' | 'error';
   onOpenAuth: () => void;
   onOpenPremium: () => void;
-  onSyncHealthConnect: () => Promise<{ steps: number; weightKg?: number }>;
+  onSyncHealthConnect: () => Promise<{
+    daysSynced: number;
+    steps: number;
+    weightKg?: number;
+    bodyFatPercent?: number;
+    sleepMinutes?: number;
+    workoutsCount: number;
+  }>;
   onSignOut: () => void;
   onUpdateTargets: (targets: AppState['targets']) => void;
+  onUpdateNotifications: (prefs: NotificationPreferences) => Promise<{ granted: boolean; scheduledCount: number }>;
   onUpdateGeminiKey: (key: string) => void;
   onToggleTheme: () => void;
   onImportState: (nextState: AppState) => void;
@@ -59,6 +72,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onSyncHealthConnect,
   onSignOut,
   onUpdateTargets,
+  onUpdateNotifications,
   onUpdateGeminiKey,
   onToggleTheme,
   onImportState,
@@ -71,7 +85,24 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [cancelMsg, setCancelMsg] = useState<string | null>(null);
   const [healthBusy, setHealthBusy] = useState(false);
   const [healthMsg, setHealthMsg] = useState<string | null>(null);
+  const [notifMsg, setNotifMsg] = useState<string | null>(null);
   const isPremium = isPremiumActive(subscription);
+
+  const handleUpdateNotifs = async (patch: Partial<NotificationPreferences>) => {
+    const next: NotificationPreferences = { ...state.notifications, ...patch };
+    const res = await onUpdateNotifications(next);
+    if (isNativePlatform) {
+      setNotifMsg(
+        !next.enabled
+          ? 'Notificações pausadas.'
+          : res.granted
+          ? `${res.scheduledCount} check-in(s) agendados no Android.`
+          : 'Permita notificações nas configurações do Android.'
+      );
+    } else {
+      setNotifMsg('Preferências salvas (os alertas locais disparam no APK Android).');
+    }
+  };
 
   const handleConnectHealth = async () => {
     setHealthBusy(true);
@@ -79,11 +110,17 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     try {
       await requestHealthPermissions();
       const synced = await onSyncHealthConnect();
-      setHealthMsg(
-        `Sincronizado! ${synced.steps.toLocaleString('pt-BR')} passos${
-          synced.weightKg ? ` • ${synced.weightKg} kg` : ''
-        }.`
-      );
+      const parts = [
+        `${synced.daysSynced}d sincronizados`,
+        `${synced.steps.toLocaleString('pt-BR')} passos`,
+        synced.sleepMinutes
+          ? `sono ${Math.floor(synced.sleepMinutes / 60)}h${String(synced.sleepMinutes % 60).padStart(2, '0')}`
+          : null,
+        synced.workoutsCount > 0 ? `${synced.workoutsCount} treino(s)` : null,
+        synced.weightKg ? `${synced.weightKg} kg` : null,
+        synced.bodyFatPercent ? `${synced.bodyFatPercent}% BF` : null,
+      ].filter(Boolean);
+      setHealthMsg(`Sincronizado! ${parts.join(' • ')}.`);
     } catch (err) {
       setHealthMsg(
         err instanceof Error ? err.message : 'Não foi possível conectar ao Health Connect.'
@@ -317,8 +354,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
               {isNativePlatform
-                ? 'Lê passos e peso de outros apps fitness e envia calorias, proteínas e água do DietaMacro de volta.'
-                : 'Instale o APK nativo do DietaMacro no Android para ler passos/peso e enviar sua nutrição para o Health Connect.'}
+                ? 'Cruza 14 dias de passos, sono, treinos, FCR, HRV, peso e % de gordura (smart band + balança) para adaptar suas metas e envia sua nutrição de volta.'
+                : 'Instale o APK nativo do DietaMacro no Android para cruzar smart band e balança via Health Connect.'}
             </p>
             {healthMsg && (
               <p className="text-xs font-semibold text-emerald-600 dark:text-emerald-400 mt-1">
@@ -350,6 +387,122 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             >
               Permissões
             </button>
+          </div>
+        )}
+      </section>
+
+      {/* Active Accountability Notifications */}
+      <section className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 space-y-4">
+        <div className="flex items-start justify-between gap-3">
+          <div className="flex items-start gap-3">
+            <div className="w-10 h-10 rounded-xl bg-indigo-500/15 text-indigo-500 flex items-center justify-center shrink-0">
+              <Bell className="w-5 h-5" />
+            </div>
+            <div>
+              <h3 className="text-sm font-bold flex items-center gap-2 flex-wrap">
+                <span>Check-ins & Notificações Ativas</span>
+                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-500">
+                  {state.notifications.enabled ? 'Ativo' : 'Pausado'}
+                </span>
+              </h3>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                Lembretes locais objetivos no Android para briefing matinal, lacunas da tarde, pós-treino, fechamento da noite e revisão de domingo.
+              </p>
+              {notifMsg && (
+                <p className="text-xs font-semibold text-emerald-600 dark:text-emerald-400 mt-1">
+                  {notifMsg}
+                </p>
+              )}
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => void handleUpdateNotifs({ enabled: !state.notifications.enabled })}
+            className={`px-3.5 py-2 rounded-xl text-xs font-bold shrink-0 cursor-pointer transition-colors ${
+              state.notifications.enabled
+                ? 'bg-emerald-600 hover:bg-emerald-500 text-white'
+                : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+            }`}
+          >
+            {state.notifications.enabled ? 'Ativado' : 'Ativar'}
+          </button>
+        </div>
+
+        {state.notifications.enabled && (
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
+            {(
+              [
+                {
+                  toggleKey: 'morningBrief',
+                  timeKey: 'morningTime',
+                  label: 'Briefing Matinal',
+                  hint: 'Sono, recuperação e meta do dia',
+                },
+                {
+                  toggleKey: 'afternoonGap',
+                  timeKey: 'afternoonTime',
+                  label: 'Check de Meio da Tarde',
+                  hint: 'Alerta de proteína, água e passos',
+                },
+                {
+                  toggleKey: 'eveningCheckin',
+                  timeKey: 'eveningTime',
+                  label: 'Check-in de 10s da Noite',
+                  hint: 'Fechar refeições pendentes p/ TDEE',
+                },
+                {
+                  toggleKey: 'weeklySunday',
+                  timeKey: 'weeklyTime',
+                  label: 'Revisão Semanal (Domingo)',
+                  hint: 'Ajuste adaptativo em 1 toque',
+                },
+              ] as const
+            ).map((row) => (
+              <div
+                key={row.toggleKey}
+                className="flex items-center justify-between gap-2 rounded-xl bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800 px-3 py-2.5"
+              >
+                <label className="flex items-start gap-2.5 cursor-pointer min-w-0">
+                  <input
+                    type="checkbox"
+                    checked={state.notifications[row.toggleKey]}
+                    onChange={(e) => void handleUpdateNotifs({ [row.toggleKey]: e.target.checked })}
+                    className="mt-0.5 accent-emerald-600"
+                  />
+                  <span className="min-w-0">
+                    <span className="text-xs font-bold block">{row.label}</span>
+                    <span className="text-[11px] text-slate-500 dark:text-slate-400 block truncate">
+                      {row.hint}
+                    </span>
+                  </span>
+                </label>
+                <input
+                  type="time"
+                  value={state.notifications[row.timeKey]}
+                  disabled={!state.notifications[row.toggleKey]}
+                  onChange={(e) => void handleUpdateNotifs({ [row.timeKey]: e.target.value })}
+                  className="rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 px-2 py-1 text-xs font-bold tabular-nums disabled:opacity-40"
+                />
+              </div>
+            ))}
+
+            <div className="sm:col-span-2 flex items-center justify-between gap-2 rounded-xl bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800 px-3 py-2.5">
+              <label className="flex items-start gap-2.5 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={state.notifications.postWorkout}
+                  onChange={(e) => void handleUpdateNotifs({ postWorkout: e.target.checked })}
+                  className="mt-0.5 accent-emerald-600"
+                />
+                <span>
+                  <span className="text-xs font-bold block">Recuperação Pós-Treino (Automático)</span>
+                  <span className="text-[11px] text-slate-500 dark:text-slate-400 block">
+                    Avisa a nova meta adaptada assim que um treino da smart band sincroniza no Health Connect.
+                  </span>
+                </span>
+              </label>
+            </div>
           </div>
         )}
       </section>

@@ -1,5 +1,13 @@
-import type { AppState, DayLog, LoggedFoodItem } from '../types/dietamacro';
+import type { AppState, DayLog, GoalMode, LoggedFoodItem } from '../types/dietamacro';
 import { EMPTY_ANAMNESE } from './nutritionEngine';
+
+export function deriveGoalModeFromAnamnese(
+  goalType?: AppState['anamnese']['goalType']
+): GoalMode {
+  if (goalType === 'bulk') return 'bulk';
+  if (goalType === 'maintain') return 'habits';
+  return 'cut';
+}
 
 const STORAGE_KEY = 'dietamacro_state_v2';
 
@@ -99,6 +107,28 @@ export function createInitialState(): AppState {
       streakCount: 0,
       completedSessions: [],
     },
+    goalMode: 'cut',
+    autoFlexEnabled: true,
+    dailyBriefs: {},
+    personalMemory: {
+      usualMeals: [],
+      preferences: [],
+      patterns: [],
+      coachNotes: [],
+    },
+    notifications: {
+      enabled: true,
+      morningBrief: true,
+      morningTime: '07:30',
+      afternoonGap: true,
+      afternoonTime: '15:30',
+      eveningCheckin: true,
+      eveningTime: '20:30',
+      postWorkout: true,
+      weeklySunday: true,
+      weeklyTime: '10:00',
+    },
+    weeklyCheckins: [],
   };
 }
 
@@ -125,6 +155,21 @@ export function loadState(): AppState {
       anamnese: { ...fallback.anamnese, ...(parsed.anamnese || {}) },
       fasting: { ...fallback.fasting, ...(parsed.fasting || {}) },
       days: parsed.days || {},
+      goalMode: parsed.goalMode || deriveGoalModeFromAnamnese(parsed.anamnese?.goalType),
+      autoFlexEnabled:
+        typeof parsed.autoFlexEnabled === 'boolean' ? parsed.autoFlexEnabled : true,
+      dailyBriefs: parsed.dailyBriefs || {},
+      personalMemory: {
+        usualMeals: parsed.personalMemory?.usualMeals || [],
+        preferences: parsed.personalMemory?.preferences || [],
+        patterns: parsed.personalMemory?.patterns || [],
+        coachNotes: parsed.personalMemory?.coachNotes || [],
+      },
+      notifications: {
+        ...fallback.notifications,
+        ...(parsed.notifications || {}),
+      },
+      weeklyCheckins: Array.isArray(parsed.weeklyCheckins) ? parsed.weeklyCheckins : [],
     };
   } catch {
     return createInitialState();

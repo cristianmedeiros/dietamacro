@@ -60,6 +60,97 @@ export interface GoalPreset {
   alcoholBufferKcal?: number;
 }
 
+export type GoalMode = 'cut' | 'bulk' | 'recomp' | 'habits';
+
+export type LoggingConfidence = 'precise' | 'estimated' | 'incomplete';
+
+export type WorkoutCategory = 'strength' | 'cardio' | 'mixed';
+
+export interface HealthWorkoutSummary {
+  id?: string;
+  type: string;
+  category: WorkoutCategory;
+  durationMin: number;
+  caloriesKcal?: number;
+  distanceMeters?: number;
+  startDate: string;
+  endDate: string;
+  sourceName?: string;
+}
+
+export interface SleepStageBreakdown {
+  deepMinutes: number;
+  remMinutes: number;
+  lightMinutes: number;
+  awakeMinutes: number;
+}
+
+export interface DayHealthSnapshot {
+  syncedAt: string;
+  steps?: number;
+  activeCaloriesKcal?: number;
+  totalCaloriesKcal?: number;
+  sleepMinutes?: number;
+  sleepStages?: SleepStageBreakdown;
+  restingHeartRateBpm?: number;
+  avgHeartRateBpm?: number;
+  hrvMs?: number;
+  weightKg?: number;
+  bodyFatPercent?: number;
+  leanMassKg?: number;
+  workouts: HealthWorkoutSummary[];
+}
+
+export interface DailyBriefData {
+  date: string;
+  generatedAt: string;
+  source: 'ai' | 'deterministic';
+  headline: string;
+  summary: string;
+  nextAction: string;
+  signals: string[];
+  fingerprint: string;
+}
+
+export interface DayAdjustment {
+  deltaKcal: number;
+  note: string;
+  createdAt: string;
+}
+
+export interface UsualMealItem {
+  name: string;
+  grams: number;
+  kcal: number;
+  p: number;
+  c: number;
+  f: number;
+  fiber?: number;
+  sodium?: number;
+}
+
+export interface UsualMealMemory {
+  id: string;
+  label: string;
+  mealSection: MealSectionId;
+  items: UsualMealItem[];
+  usageCount: number;
+  lastUsedAt: string;
+}
+
+export interface CoachMemoryNote {
+  id: string;
+  date: string;
+  text: string;
+}
+
+export interface PersonalMemory {
+  usualMeals: UsualMealMemory[];
+  preferences: string[];
+  patterns: string[];
+  coachNotes: CoachMemoryNote[];
+}
+
 export interface DayLog {
   date: string; // YYYY-MM-DD
   activePresetId: string;
@@ -73,6 +164,9 @@ export interface DayLog {
     treino: boolean;
     aguaMeta: boolean;
   };
+  health?: DayHealthSnapshot;
+  loggingConfidence?: LoggingConfidence;
+  dayAdjustment?: DayAdjustment;
 }
 
 export interface BlockIngredient {
@@ -221,6 +315,29 @@ export interface FastingState {
   completedSessions: { startedAt: string; endedAt: string; durationHours: number }[];
 }
 
+export interface NotificationPreferences {
+  enabled: boolean;
+  morningBrief: boolean;
+  morningTime: string; // HH:MM
+  afternoonGap: boolean;
+  afternoonTime: string; // HH:MM
+  eveningCheckin: boolean;
+  eveningTime: string; // HH:MM
+  postWorkout: boolean;
+  weeklySunday: boolean;
+  weeklyTime: string; // HH:MM
+}
+
+export interface WeeklyCheckinRecord {
+  weekKey: string; // YYYY-MM-DD (Monday of that week)
+  reviewedAt: string;
+  action: 'applied' | 'kept';
+  previousKcal: number;
+  appliedKcal: number;
+  deltaKcal: number;
+  summary: string;
+}
+
 export interface AppState {
   version: string;
   hasCompletedOnboarding: boolean;
@@ -243,4 +360,10 @@ export interface AppState {
   customFoods: FoodItem[];
   days: Record<string, DayLog>;
   fasting: FastingState;
+  goalMode: GoalMode;
+  autoFlexEnabled: boolean;
+  dailyBriefs: Record<string, DailyBriefData>;
+  personalMemory: PersonalMemory;
+  notifications: NotificationPreferences;
+  weeklyCheckins: WeeklyCheckinRecord[];
 }

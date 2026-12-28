@@ -240,7 +240,7 @@ function getTodayIsoDate(): string {
 
 async function recordAiUsage(
   uid: string | null,
-  feature: 'scan_meal' | 'enhance_plan',
+  feature: 'scan_meal' | 'enhance_plan' | 'daily_brief' | 'command' | 'weekly_review',
   env: Env
 ): Promise<void> {
   const now = new Date().toISOString();
@@ -684,6 +684,408 @@ export default {
         }
 
         ctx.waitUntil(recordAiUsage(uid, 'enhance_plan', env));
+        return jsonResponse(JSON.parse(rawText), 200, req, env);
+      }
+
+      // 7. AI Proxy: Daily Physiology Brief (Gemini 2.5 Flash — calm, objective, data-driven PT-BR coach)
+      if (url.pathname === '/api/ai/daily-brief' && req.method === 'POST') {
+        const freeBeta = env.FREE_BETA_UNLOCK_PREMIUM === 'true';
+        let uid: string | null = null;
+
+        if (freeBeta) {
+          try {
+            const u = await verifyFirebaseIdToken(
+              req.headers.get('Authorization'),
+              env.FIREBASE_PROJECT_ID
+            );
+            uid = u.uid;
+          } catch {
+            uid = null;
+          }
+        } else {
+          const user = await verifyFirebaseIdToken(
+            req.headers.get('Authorization'),
+            env.FIREBASE_PROJECT_ID
+          );
+          uid = user.uid;
+          const sub = await readSubscriptionDoc(user.uid, env);
+          if (sub?.status !== 'active') {
+            return jsonResponse(
+              { error: 'Assinatura DietaMacro Premium necessária para o Copiloto IA.' },
+              403,
+              req,
+              env
+            );
+          }
+        }
+
+        const body = (await req.json()) as {
+          context?: Record<string, unknown>;
+        };
+        if (!body.context) {
+          return jsonResponse({ error: 'Contexto fisiológico ausente.' }, 400, req, env);
+        }
+
+        const responseSchema = {
+          type: 'OBJECT',
+          properties: {
+            headline: { type: 'STRING' },
+            summary: { type: 'STRING' },
+            nextAction: { type: 'STRING' },
+            signals: {
+              type: 'ARRAY',
+              items: { type: 'STRING' },
+            },
+          },
+          required: ['headline', 'summary', 'nextAction', 'signals'],
+        };
+
+        const systemText = [
+          'Você é o copiloto nutricional e fisiológico do DietaMacro em português do Brasil.',
+          'Tom obrigatório: calmo, objetivo, direto e orientado a dados. Zero culpa, zero bronca, zero frases motivacionais clichês.',
+          'Regra absoluta de precisão: NUNCA invente ou recalcule números; use exatamente as métricas determinísticas fornecidas no JSON (calorias, proteína, EWMA, BF%, sono, HRV, FC repouso, treinos).',
+          'Saída concisa:',
+          '- headline: 1 frase curta (máx. 110 caracteres) resumindo o estado do dia.',
+          '- summary: 1 a 2 frases cruzando sono/recuperação, tendência de peso/composição e treino/meta.',
+          '- nextAction: 1 ação concreta, realista e imediata para as próximas horas (comida brasileira real quando sugerir algo).',
+          '- signals: lista de 2 a 4 etiquetas curtas (ex: "Sono 6h20", "Tendência -0,4 kg/sem", "Treino 50 min").',
+        ].join('\n');
+
+        const geminiRes = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${env.GEMINI_API_KEY}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              systemInstruction: {
+                parts: [{ text: systemText }],
+              },
+              contents: [
+                {
+                  role: 'user',
+                  parts: [
+                    {
+                      text: `Gere o briefing diário com base neste contexto fisiológico e alimentar já calculado:\n${JSON.stringify(
+                        body.context
+                      )}`,
+                    },
+                  ],
+                },
+              ],
+              generationConfig: {
+                responseMimeType: 'application/json',
+                responseSchema,
+                temperature: 0.3,
+              },
+            }),
+          }
+        );
+
+        if (!geminiRes.ok) {
+          return jsonResponse({ error: `Gemini HTTP ${geminiRes.status}` }, 502, req, env);
+        }
+        const result = (await geminiRes.json()) as {
+          candidates?: { content?: { parts?: { text?: string }[] } }[];
+        };
+        const rawText = result?.candidates?.[0]?.content?.parts?.[0]?.text;
+        if (!rawText) {
+          return jsonResponse({ error: 'Resposta vazia da IA.' }, 502, req, env);
+        }
+
+        ctx.waitUntil(recordAiUsage(uid, 'daily_brief', env));
+        return jsonResponse(JSON.parse(rawText), 200, req, env);
+      }
+
+      // 8. AI Proxy: Unified Multimodal Command Bar (Voice / Text / Photo -> log_meal | ask_coach | adjust_day)
+      if (url.pathname === '/api/ai/command' && req.method === 'POST') {
+        const freeBeta = env.FREE_BETA_UNLOCK_PREMIUM === 'true';
+        let uid: string | null = null;
+
+        if (freeBeta) {
+          try {
+            const u = await verifyFirebaseIdToken(
+              req.headers.get('Authorization'),
+              env.FIREBASE_PROJECT_ID
+            );
+            uid = u.uid;
+          } catch {
+            uid = null;
+          }
+        } else {
+          const user = await verifyFirebaseIdToken(
+            req.headers.get('Authorization'),
+            env.FIREBASE_PROJECT_ID
+          );
+          uid = user.uid;
+          const sub = await readSubscriptionDoc(user.uid, env);
+          if (sub?.status !== 'active') {
+            return jsonResponse(
+              { error: 'Assinatura DietaMacro Premium necessária para o Copiloto IA.' },
+              403,
+              req,
+              env
+            );
+          }
+        }
+
+        const body = (await req.json()) as {
+          text?: string;
+          audioBase64?: string;
+          audioMimeType?: string;
+          imageBase64?: string;
+          imageMimeType?: string;
+          context?: Record<string, unknown>;
+          memory?: Record<string, unknown>;
+          currentHour?: number;
+        };
+
+        if (!body.text && !body.audioBase64 && !body.imageBase64) {
+          return jsonResponse({ error: 'Envie texto, áudio ou foto.' }, 400, req, env);
+        }
+
+        const responseSchema = {
+          type: 'OBJECT',
+          properties: {
+            intent: { type: 'STRING', enum: ['log_meal', 'ask_coach', 'adjust_day'] },
+            transcript: { type: 'STRING' },
+            confidence: { type: 'STRING', enum: ['high', 'medium', 'low'] },
+            confidenceReason: { type: 'STRING' },
+            mealSection: { type: 'STRING', enum: ['breakfast', 'lunch', 'snack', 'dinner'] },
+            items: {
+              type: 'ARRAY',
+              items: {
+                type: 'OBJECT',
+                properties: {
+                  name: { type: 'STRING' },
+                  grams: { type: 'NUMBER' },
+                  kcal: { type: 'NUMBER' },
+                  p: { type: 'NUMBER' },
+                  c: { type: 'NUMBER' },
+                  f: { type: 'NUMBER' },
+                  fiber: { type: 'NUMBER' },
+                  sodium: { type: 'NUMBER' },
+                  matchedUsualLabel: { type: 'STRING' },
+                },
+                required: ['name', 'grams', 'kcal', 'p', 'c', 'f'],
+              },
+            },
+            reply: { type: 'STRING' },
+            suggestions: {
+              type: 'ARRAY',
+              items: {
+                type: 'OBJECT',
+                properties: {
+                  title: { type: 'STRING' },
+                  description: { type: 'STRING' },
+                  kcal: { type: 'NUMBER' },
+                  proteinG: { type: 'NUMBER' },
+                  carbsG: { type: 'NUMBER' },
+                  fatG: { type: 'NUMBER' },
+                },
+                required: ['title', 'description', 'kcal', 'proteinG', 'carbsG', 'fatG'],
+              },
+            },
+            dayAdjustment: {
+              type: 'OBJECT',
+              properties: {
+                deltaKcal: { type: 'NUMBER' },
+                note: { type: 'STRING' },
+              },
+              required: ['deltaKcal', 'note'],
+            },
+            memoryCandidate: {
+              type: 'OBJECT',
+              properties: {
+                kind: { type: 'STRING', enum: ['preference', 'pattern'] },
+                text: { type: 'STRING' },
+              },
+              required: ['kind', 'text'],
+            },
+          },
+          required: ['intent', 'transcript', 'confidence', 'mealSection', 'reply'],
+        };
+
+        const systemText = [
+          'Você é o copiloto nutricional brasileiro do DietaMacro (PT-BR).',
+          'Tom obrigatório: calmo, objetivo, direto e orientado a dados. Zero culpa, zero exagero.',
+          'Classifique a intenção em:',
+          '1) "log_meal": o usuário descreveu o que comeu/bebeu (por áudio, texto ou foto). Quebre em alimentos brasileiros com gramas realistas e macros TBCA/TACO. Se mencionar algo da Memória Pessoal ("meu café de sempre"), use exatamente os itens e porções de usualMeals.',
+          '2) "ask_coach": o usuário pediu sugestão ("o que comer agora?", "estou num rodízio") ou tirou dúvida sobre macros/treino/peso. Responda de forma curta e objetiva e preencha "suggestions" com 2 a 3 opções reais brasileiras que caibam nas calorias e proteína restantes do JSON de contexto.',
+          '3) "adjust_day": o usuário avisou uma mudança no dia ("vou jantar fora hoje", "não vou treinar", "dia social"). Proponha "dayAdjustment" realista (ex: +250 kcal ou -150 kcal e uma nota curta).',
+          'Regra de confiança ("confidence"):',
+          '- "high": quantidades/unidades explícitas (ex: "2 ovos, 1 banana, 150g frango") ou match direto com usualMeals.',
+          '- "medium" ou "low": porções vagas, prato misto de restaurante ou restaurante por quilo sem peso.',
+          'Regra de mealSection: infira pelo que o usuário disse ou pela hora atual (breakfast < 11h, lunch 11-14h, snack 15-18h, dinner >= 19h).',
+          'Sempre preencha "transcript" com o texto fiel do áudio (ou o texto digitado).',
+          'Só preencha "memoryCandidate" se o usuário revelar uma preferência ou rotina recorrente nova.',
+        ].join('\n');
+
+        const userParts: Record<string, unknown>[] = [
+          {
+            text: [
+              `Hora local atual: ${body.currentHour ?? 12}h`,
+              body.context ? `Contexto fisiológico e macros do dia:\n${JSON.stringify(body.context)}` : '',
+              body.memory ? `Memória pessoal do usuário:\n${JSON.stringify(body.memory)}` : '',
+              body.text ? `Mensagem do usuário: "${body.text}"` : 'Analise o áudio/imagem anexado.',
+            ]
+              .filter(Boolean)
+              .join('\n\n'),
+          },
+        ];
+
+        if (body.audioBase64) {
+          userParts.push({
+            inlineData: {
+              mimeType: body.audioMimeType || 'audio/webm',
+              data: body.audioBase64,
+            },
+          });
+        }
+        if (body.imageBase64) {
+          userParts.push({
+            inlineData: {
+              mimeType: body.imageMimeType || 'image/jpeg',
+              data: body.imageBase64,
+            },
+          });
+        }
+
+        const geminiRes = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${env.GEMINI_API_KEY}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              systemInstruction: { parts: [{ text: systemText }] },
+              contents: [{ role: 'user', parts: userParts }],
+              generationConfig: {
+                responseMimeType: 'application/json',
+                responseSchema,
+                temperature: 0.25,
+              },
+            }),
+          }
+        );
+
+        if (!geminiRes.ok) {
+          return jsonResponse({ error: `Gemini HTTP ${geminiRes.status}` }, 502, req, env);
+        }
+        const result = (await geminiRes.json()) as {
+          candidates?: { content?: { parts?: { text?: string }[] } }[];
+        };
+        const rawText = result?.candidates?.[0]?.content?.parts?.[0]?.text;
+        if (!rawText) {
+          return jsonResponse({ error: 'Resposta vazia da IA.' }, 502, req, env);
+        }
+
+        ctx.waitUntil(recordAiUsage(uid, 'command', env));
+        return jsonResponse(JSON.parse(rawText), 200, req, env);
+      }
+
+      // 9. AI Proxy: Weekly Adaptive Check-in Narrative (Gemini 2.5 Flash)
+      if (url.pathname === '/api/ai/weekly-review' && req.method === 'POST') {
+        const freeBeta = env.FREE_BETA_UNLOCK_PREMIUM === 'true';
+        let uid: string | null = null;
+
+        if (freeBeta) {
+          try {
+            const u = await verifyFirebaseIdToken(
+              req.headers.get('Authorization'),
+              env.FIREBASE_PROJECT_ID
+            );
+            uid = u.uid;
+          } catch {
+            uid = null;
+          }
+        } else {
+          const user = await verifyFirebaseIdToken(
+            req.headers.get('Authorization'),
+            env.FIREBASE_PROJECT_ID
+          );
+          uid = user.uid;
+          const sub = await readSubscriptionDoc(user.uid, env);
+          if (sub?.status !== 'active') {
+            return jsonResponse(
+              { error: 'Assinatura DietaMacro Premium necessária.' },
+              403,
+              req,
+              env
+            );
+          }
+        }
+
+        const body = (await req.json()) as {
+          proposal?: Record<string, unknown>;
+          memory?: Record<string, unknown>;
+        };
+        if (!body.proposal) {
+          return jsonResponse({ error: 'Dados da revisão semanal ausentes.' }, 400, req, env);
+        }
+
+        const responseSchema = {
+          type: 'OBJECT',
+          properties: {
+            summary: { type: 'STRING' },
+            whyItMoved: { type: 'STRING' },
+            nextWeekFocus: { type: 'STRING' },
+            coachMemoryNote: { type: 'STRING' },
+          },
+          required: ['summary', 'whyItMoved', 'nextWeekFocus', 'coachMemoryNote'],
+        };
+
+        const systemText = [
+          'Você é o nutricionista e fisiologista do DietaMacro fazendo a revisão semanal de domingo em PT-BR.',
+          'Tom obrigatório: calmo, objetivo, direto e orientado a dados. Zero culpa, zero exagero motivacional.',
+          'NUNCA altere os números determinísticos da proposta (calorias atuais/propostas, EWMA, BF%, sono, treinos, TDEE). Apenas explique claramente o que aconteceu e o porquê.',
+          '- summary: 1 a 2 frases resumindo a semana e a proposta de ajuste.',
+          '- whyItMoved: 1 a 2 frases cruzando peso/composição, adesão, treinos e sono.',
+          '- nextWeekFocus: 1 foco prático e específico para os próximos 7 dias.',
+          '- coachMemoryNote: 1 linha curta (máx 140 chars) para salvar no histórico de memória.',
+        ].join('\n');
+
+        const geminiRes = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${env.GEMINI_API_KEY}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              systemInstruction: { parts: [{ text: systemText }] },
+              contents: [
+                {
+                  role: 'user',
+                  parts: [
+                    {
+                      text: [
+                        `Proposta determinística da semana:\n${JSON.stringify(body.proposal)}`,
+                        body.memory ? `Memória pessoal:\n${JSON.stringify(body.memory)}` : '',
+                      ]
+                        .filter(Boolean)
+                        .join('\n\n'),
+                    },
+                  ],
+                },
+              ],
+              generationConfig: {
+                responseMimeType: 'application/json',
+                responseSchema,
+                temperature: 0.3,
+              },
+            }),
+          }
+        );
+
+        if (!geminiRes.ok) {
+          return jsonResponse({ error: `Gemini HTTP ${geminiRes.status}` }, 502, req, env);
+        }
+        const result = (await geminiRes.json()) as {
+          candidates?: { content?: { parts?: { text?: string }[] } }[];
+        };
+        const rawText = result?.candidates?.[0]?.content?.parts?.[0]?.text;
+        if (!rawText) {
+          return jsonResponse({ error: 'Resposta vazia da IA.' }, 502, req, env);
+        }
+
+        ctx.waitUntil(recordAiUsage(uid, 'weekly_review', env));
         return jsonResponse(JSON.parse(rawText), 200, req, env);
       }
 

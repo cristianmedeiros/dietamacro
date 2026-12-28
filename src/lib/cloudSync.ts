@@ -119,10 +119,22 @@ export async function syncUserOnSignIn(
   ]);
 
   const mergedDays: Record<string, DayLog> = {};
+  // Preserve local-only health snapshots / confidence / adjustments across cloud hydration
+  Object.entries(localState.days || {}).forEach(([dateKey, localDay]) => {
+    if (localDay.health || localDay.loggingConfidence || localDay.dayAdjustment) {
+      mergedDays[dateKey] = localDay;
+    }
+  });
   daysSnap.forEach((docSnap) => {
     const data = docSnap.data() as DayLog;
     if (data && data.date) {
-      mergedDays[data.date] = data;
+      const localDay = localState.days?.[data.date];
+      mergedDays[data.date] = {
+        ...data,
+        health: data.health ?? localDay?.health,
+        loggingConfidence: data.loggingConfidence ?? localDay?.loggingConfidence,
+        dayAdjustment: data.dayAdjustment ?? localDay?.dayAdjustment,
+      };
     }
   });
 

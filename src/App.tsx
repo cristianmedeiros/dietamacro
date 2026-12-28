@@ -18,19 +18,26 @@ import { onAuthStateChanged, signOut, type User } from 'firebase/auth';
 import type {
   AnamneseData,
   AppState,
+  DayAdjustment,
   DayLog,
   FoodItem,
   GeneratedPlan,
+  GoalMode,
   GoalPreset,
   LoggedFoodItem,
+  LoggingConfidence,
   MealBlockOption,
   MealSectionId,
+  NotificationPreferences,
+  PersonalMemory,
   SubscriptionInfo,
+  UsualMealMemory,
 } from './types/dietamacro';
 import {
   clearLocalState,
   createEmptyDayLog,
   createInitialState,
+  deriveGoalModeFromAnamnese,
   getTodayIso,
   loadState,
   saveState,
@@ -43,10 +50,36 @@ import {
 } from './lib/billing';
 import { identifyUser, resetAnalytics, trackEvent } from './lib/analytics';
 import {
-  readHealthDaySummary,
+  checkHealthPermissions,
+  isNativePlatform,
+  readHealthHistoryRange,
+  requestHealthPermissions,
   writeNutritionToHealth,
   writeWaterToHealth,
 } from './lib/healthSync';
+import {
+  buildDeterministicBrief,
+  buildPhysiologyContext,
+} from './lib/physiologyEngine';
+import { generateDailyBrief, type WeeklyReviewNarrative } from './lib/coachApi';
+import {
+  addPersonalMemoryLine,
+  learnUsualMeal,
+  parsedItemToLoggedFood,
+} from './lib/memoryEngine';
+import {
+  buildWeeklyCheckinProposal,
+  computeEveningGapStatus,
+  hasCompletedWeeklyCheckin,
+  isWeeklyCheckinDue,
+  type WeeklyCheckinProposal,
+} from './lib/weeklyCheckinEngine';
+import {
+  notifyPostWorkoutIfNew,
+  registerNotificationTapListener,
+  requestNotificationPermission,
+  syncAccountabilityNotifications,
+} from './lib/notifications';
 import {
   saveCustomFoodToCloud,
   saveDayLogToCloud,
@@ -64,6 +97,8 @@ import { AddFoodModal } from './components/AddFoodModal';
 import { AiScannerModal } from './components/AiScannerModal';
 import { AuthModal } from './components/AuthModal';
 import { PremiumModal } from './components/PremiumModal';
+import { PersonalMemoryModal } from './components/PersonalMemoryModal';
+import { WeeklyCheckinModal } from './components/WeeklyCheckinModal';
 
 type TabId = 'today' | 'anamnese' | 'measures' | 'progress' | 'settings';
 
@@ -100,9 +135,17 @@ export default function App() {
   const stateRef = useRef(state);
   const isHydratingRef = useRef(false);
 
-  // Modals
+  // Modals & AI Co-pilot state
   const [addFoodMeal, setAddFoodMeal] = useState<MealSectionId | null>(null);
   const [scannerMeal, setScannerMeal] = useState<MealSectionId | null>(null);
+  const [showMemoryModal, setShowMemoryModal] = useState(false);
+  const [showWeeklyModal, setShowWeeklyModal] = useState(false);
+  const [eveningDismissedDate, setEveningDismissedDate] = useState<string | null>(null);
+  const [forceEveningBanner, setForceEveningBanner] = useState(false);
+  const [currentHour] = useState<number>(() => new Date().getHours());
+  const [briefLoading, setBriefLoading] = useState(false);
+  const [healthSyncing, setHealthSyncing] = useState(false);
+  const lastFetchedBriefFpRef = useRef<string>('');
 
   // Persist state locally & keep ref updated
   useEffect(() => {
@@ -172,13 +215,21 @@ export default function App() {
     if (!user || !state.hasCompletedOnboarding) return;
     const unsub = subscribeToDayLog(user.uid, selectedDate, (remoteDay) => {
       isHydratingRef.current = true;
-      setState((prev) => ({
-        ...prev,
-        days: {
-          ...prev.days,
-          [selectedDate]: remoteDay,
-        },
-      }));
+      setState((prev) => {
+        const localDay = prev.days[selectedDate];
+        return {
+          ...prev,
+          days: {
+            ...prev.days,
+            [selectedDate]: {
+              ...remoteDay,
+              health: remoteDay.health ?? localDay?.health,
+              loggingConfidence: remoteDay.loggingConfidence ?? localDay?.loggingConfidence,
+              dayAdjustment: remoteDay.dayAdjustment ?? localDay?.dayAdjustment,
+            },
+          },
+        };
+      });
       setTimeout(() => {
         isHydratingRef.current = false;
       }, 100);
@@ -288,13 +339,103 @@ export default function App() {
     const totalKcal = items.reduce((s, it) => s + it.baseKcal, 0);
     const totalP = items.reduce((s, it) => s + it.baseP, 0);
     writeNutritionToHealth(totalKcal, totalP);
+    setState((prev) => {
+      const existing =
+        prev.days[selectedDate] || createEmptyDayLog(selectedDate, prev.activePresetId);
+      const updatedDay: DayLog = {
+        ...existing,
+        meals: {
+          ...existing.meals,
+          [mealId]: [...existing.meals[mealId], ...items],
+        },
+        loggingConfidence: existing.loggingConfidence ?? 'estimated',
+      };
+      pushDay(updatedDay);
+      return {
+        ...prev,
+        days: { ...prev.days, [selectedDate]: updatedDay },
+        personalMemory: learnUsualMeal(prev.personalMemory, mealId, items),
+      };
+    });
+  };
+
+  const handleCommitCommandItems = (
+    mealId: MealSectionId,
+    items: LoggedFoodItem[],
+    confidenceHint: LoggingConfidence
+  ) => {
+    const totalKcal = items.reduce((s, it) => s + it.baseKcal, 0);
+    const totalP = items.reduce((s, it) => s + it.baseP, 0);
+    writeNutritionToHealth(totalKcal, totalP);
+    setState((prev) => {
+      const existing =
+        prev.days[selectedDate] || createEmptyDayLog(selectedDate, prev.activePresetId);
+      const updatedDay: DayLog = {
+        ...existing,
+        meals: {
+          ...existing.meals,
+          [mealId]: [...existing.meals[mealId], ...items],
+        },
+        loggingConfidence: existing.loggingConfidence ?? confidenceHint,
+      };
+      pushDay(updatedDay);
+      return {
+        ...prev,
+        days: { ...prev.days, [selectedDate]: updatedDay },
+        personalMemory: learnUsualMeal(prev.personalMemory, mealId, items),
+      };
+    });
+  };
+
+  const handleUndoCommandItems = (mealId: MealSectionId, itemIds: string[]) => {
+    const idSet = new Set(itemIds);
     updateCurrentDay((day) => ({
       ...day,
       meals: {
         ...day.meals,
-        [mealId]: [...day.meals[mealId], ...items],
+        [mealId]: day.meals[mealId].filter((it) => !idSet.has(it.id)),
       },
     }));
+  };
+
+  const handleApplyDayAdjustment = (adj: DayAdjustment) => {
+    updateCurrentDay((day) => ({
+      ...day,
+      dayAdjustment: adj,
+    }));
+  };
+
+  const handleClearDayAdjustment = () => {
+    updateCurrentDay((day) => {
+      const next = { ...day };
+      delete next.dayAdjustment;
+      return next;
+    });
+  };
+
+  const handleChangeLoggingConfidence = (conf: LoggingConfidence) => {
+    updateCurrentDay((day) => ({
+      ...day,
+      loggingConfidence: conf,
+    }));
+  };
+
+  const handleSaveMemoryCandidate = (kind: 'preference' | 'pattern', text: string) => {
+    setState((prev) => ({
+      ...prev,
+      personalMemory: addPersonalMemoryLine(prev.personalMemory, kind, text),
+    }));
+  };
+
+  const handleUpdatePersonalMemory = (personalMemory: PersonalMemory) => {
+    setState((prev) => ({ ...prev, personalMemory }));
+  };
+
+  const handleQuickLogUsual = (usual: UsualMealMemory) => {
+    const logged = usual.items.map((it) =>
+      parsedItemToLoggedFood({ ...it, groundedSource: 'Habitual' })
+    );
+    handleCommitCommandItems(usual.mealSection, logged, 'precise');
   };
 
   const handleUpdateItemQty = (mealId: MealSectionId, itemId: string, qty: number) => {
@@ -395,6 +536,7 @@ export default function App() {
         generatedPlan: plan,
         goalPresets: plan.goalPresets,
         activePresetId: primaryPreset.id,
+        goalMode: deriveGoalModeFromAnamnese(anamnese.goalType),
         targets: {
           ...prev.targets,
           kcal: plan.dailyKcal,
@@ -468,6 +610,291 @@ export default function App() {
 
   const userInitial = (user?.displayName || user?.email || 'U').charAt(0).toUpperCase();
   const isOnboarded = state.hasCompletedOnboarding;
+
+  // Deterministic physiology & adaptive targets for the selected date
+  const physiology = useMemo(
+    () => buildPhysiologyContext(state, selectedDate),
+    [state, selectedDate]
+  );
+
+  const weeklyProposal = useMemo(
+    () => buildWeeklyCheckinProposal(state, selectedDate),
+    [state, selectedDate]
+  );
+
+  const weeklyAlreadyReviewed = hasCompletedWeeklyCheckin(state, selectedDate);
+  const weeklyCheckinDue = isWeeklyCheckinDue(state, selectedDate);
+  const eveningGap = useMemo(
+    () => computeEveningGapStatus(currentDayLog, physiology, currentHour),
+    [currentDayLog, physiology, currentHour]
+  );
+  const showEveningBanner =
+    selectedDate === getTodayIso() &&
+    eveningDismissedDate !== selectedDate &&
+    (forceEveningBanner || eveningGap.shouldPrompt);
+
+  const cachedBrief = state.dailyBriefs?.[selectedDate];
+  const activeBrief = useMemo(() => {
+    if (cachedBrief && cachedBrief.fingerprint === physiology.fingerprint) {
+      return cachedBrief;
+    }
+    return buildDeterministicBrief(physiology);
+  }, [cachedBrief, physiology]);
+
+  const syncHealthHistory = async (requestPermissionsFirst: boolean) => {
+    if (!isNativePlatform) {
+      return {
+        daysSynced: 0,
+        steps: currentDayLog.steps || 0,
+        weightKg: currentDayLog.weightKg,
+        bodyFatPercent: currentDayLog.health?.bodyFatPercent,
+        sleepMinutes: currentDayLog.health?.sleepMinutes,
+        workoutsCount: currentDayLog.health?.workouts?.length || 0,
+      };
+    }
+
+    setHealthSyncing(true);
+    try {
+      if (requestPermissionsFirst) {
+        await requestHealthPermissions();
+      }
+      const snapshots = await readHealthHistoryRange(selectedDate, 14);
+      const dates = Object.keys(snapshots);
+
+      setState((prev) => {
+        const nextDays = { ...prev.days };
+        for (const d of dates) {
+          const snap = snapshots[d];
+          const existing = nextDays[d] || createEmptyDayLog(d, prev.activePresetId);
+          const hasAnyMetric =
+            snap.steps ||
+            snap.weightKg ||
+            snap.bodyFatPercent ||
+            snap.sleepMinutes ||
+            snap.restingHeartRateBpm ||
+            snap.hrvMs ||
+            snap.workouts.length > 0;
+          if (!hasAnyMetric && !nextDays[d]) continue;
+
+          nextDays[d] = {
+            ...existing,
+            steps: snap.steps && snap.steps > 0 ? snap.steps : existing.steps,
+            weightKg: snap.weightKg ?? existing.weightKg,
+            checklist: {
+              ...existing.checklist,
+              treino: existing.checklist.treino || snap.workouts.length > 0,
+            },
+            health: snap,
+          };
+        }
+        return { ...prev, days: nextDays };
+      });
+
+      const anchorSnap = snapshots[selectedDate];
+      if (anchorSnap && anchorSnap.workouts.length > 0 && selectedDate === getTodayIso()) {
+        const previewState: AppState = {
+          ...stateRef.current,
+          days: {
+            ...stateRef.current.days,
+            [selectedDate]: {
+              ...(stateRef.current.days[selectedDate] ||
+                createEmptyDayLog(selectedDate, stateRef.current.activePresetId)),
+              health: anchorSnap,
+            },
+          },
+        };
+        const previewPhys = buildPhysiologyContext(previewState, selectedDate);
+        void notifyPostWorkoutIfNew(
+          anchorSnap.workouts,
+          previewPhys,
+          stateRef.current.notifications
+        );
+      }
+
+      if (anchorSnap && user) {
+        const existing = stateRef.current.days[selectedDate] || createEmptyDayLog(selectedDate, stateRef.current.activePresetId);
+        pushDay({
+          ...existing,
+          steps: anchorSnap.steps && anchorSnap.steps > 0 ? anchorSnap.steps : existing.steps,
+          weightKg: anchorSnap.weightKg ?? existing.weightKg,
+          checklist: {
+            ...existing.checklist,
+            treino: existing.checklist.treino || anchorSnap.workouts.length > 0,
+          },
+          health: anchorSnap,
+        });
+      }
+
+      return {
+        daysSynced: dates.length,
+        steps: anchorSnap?.steps ?? 0,
+        weightKg: anchorSnap?.weightKg,
+        bodyFatPercent: anchorSnap?.bodyFatPercent,
+        sleepMinutes: anchorSnap?.sleepMinutes,
+        workoutsCount: anchorSnap?.workouts.length ?? 0,
+      };
+    } finally {
+      setHealthSyncing(false);
+    }
+  };
+
+  // Auto-sync Health Connect on native app startup if permissions were already granted
+  useEffect(() => {
+    if (!isNativePlatform || !isOnboarded) return;
+    let cancelled = false;
+    checkHealthPermissions()
+      .then((status) => {
+        if (!cancelled && status && status.readAuthorized.length > 0) {
+          void syncHealthHistory(false);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+    // Run once after onboarding is confirmed on native platform
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOnboarded]);
+
+  const handleRefreshBrief = async (force = true) => {
+    if (!force && lastFetchedBriefFpRef.current === physiology.fingerprint) return;
+    lastFetchedBriefFpRef.current = physiology.fingerprint;
+    setBriefLoading(true);
+    try {
+      const nextBrief = await generateDailyBrief(physiology, {
+        user,
+        apiKey: state.geminiApiKey,
+      });
+      setState((prev) => ({
+        ...prev,
+        dailyBriefs: {
+          ...(prev.dailyBriefs || {}),
+          [selectedDate]: nextBrief,
+        },
+      }));
+    } finally {
+      setBriefLoading(false);
+    }
+  };
+
+  // Gently auto-refresh AI brief for Today when physiology context materially changes
+  useEffect(() => {
+    if (!isOnboarded || activeTab !== 'today' || selectedDate !== getTodayIso()) return;
+    if (cachedBrief && cachedBrief.fingerprint === physiology.fingerprint && cachedBrief.source === 'ai') {
+      return;
+    }
+    if (lastFetchedBriefFpRef.current === physiology.fingerprint) return;
+    const timer = setTimeout(() => {
+      void handleRefreshBrief(false);
+    }, 1500);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOnboarded, activeTab, selectedDate, physiology.fingerprint]);
+
+  // Register Android notification tap listener & sync scheduled notifications
+  useEffect(() => {
+    if (!isNativePlatform || !isOnboarded) return;
+    let cleanup: (() => void) | undefined;
+    registerNotificationTapListener((action) => {
+      setActiveTab('today');
+      setSelectedDate(getTodayIso());
+      if (action === 'weekly_sunday') {
+        setShowWeeklyModal(true);
+      } else if (action === 'evening_checkin') {
+        setEveningDismissedDate(null);
+        setForceEveningBanner(true);
+      }
+    }).then((fn) => {
+      cleanup = fn;
+    });
+    return () => {
+      cleanup?.();
+    };
+  }, [isOnboarded]);
+
+  useEffect(() => {
+    if (!isNativePlatform || !isOnboarded) return;
+    void syncAccountabilityNotifications(state.notifications, physiology);
+    // Sync schedule when preferences or daily target change
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOnboarded, state.notifications, physiology.adaptiveTargets.kcal]);
+
+  const handleUpdateNotifications = async (prefs: NotificationPreferences) => {
+    setState((prev) => ({ ...prev, notifications: prefs }));
+    if (prefs.enabled && isNativePlatform) {
+      await requestNotificationPermission();
+    }
+    return syncAccountabilityNotifications(prefs, physiology);
+  };
+
+  const handleCompleteWeeklyCheckin = (
+    action: 'applied' | 'kept',
+    proposal: WeeklyCheckinProposal,
+    narrative: WeeklyReviewNarrative
+  ) => {
+    trackEvent('weekly_checkin_completed', {
+      action,
+      delta_kcal: action === 'applied' ? proposal.deltaKcal : 0,
+      goal_mode: proposal.goalMode,
+    });
+    setState((prev) => {
+      const nextTargets =
+        action === 'applied'
+          ? {
+              ...prev.targets,
+              kcal: proposal.proposedTargets.kcal,
+              p: proposal.proposedTargets.p,
+              c: proposal.proposedTargets.c,
+              f: proposal.proposedTargets.f,
+            }
+          : prev.targets;
+
+      const record = {
+        weekKey: proposal.weekKey,
+        reviewedAt: new Date().toISOString(),
+        action,
+        previousKcal: proposal.currentTargets.kcal,
+        appliedKcal: nextTargets.kcal,
+        deltaKcal: nextTargets.kcal - proposal.currentTargets.kcal,
+        summary: narrative.summary,
+      };
+
+      const filteredRecords = (prev.weeklyCheckins || []).filter(
+        (r) => r.weekKey !== proposal.weekKey
+      );
+
+      const coachNote = {
+        id: `weekly-${proposal.weekKey}`,
+        date: proposal.anchorDate,
+        text: narrative.coachMemoryNote || proposal.coachMemoryNote,
+      };
+      const filteredNotes = (prev.personalMemory.coachNotes || []).filter(
+        (n) => n.id !== coachNote.id
+      );
+
+      const nextState: AppState = {
+        ...prev,
+        targets: nextTargets,
+        weeklyCheckins: [record, ...filteredRecords].slice(0, 26),
+        personalMemory: {
+          ...prev.personalMemory,
+          coachNotes: [coachNote, ...filteredNotes].slice(0, 20),
+        },
+      };
+      pushProfile(nextState);
+      return nextState;
+    });
+    setShowWeeklyModal(false);
+  };
+
+  const handleChangeGoalMode = (goalMode: GoalMode) => {
+    trackEvent('goal_mode_changed', { goal_mode: goalMode });
+    setState((prev) => ({ ...prev, goalMode }));
+  };
+
+  const handleToggleAutoFlex = () => {
+    setState((prev) => ({ ...prev, autoFlexEnabled: !prev.autoFlexEnabled }));
+  };
 
   const recentFoods = useMemo(() => {
     const seen = new Set<string>();
@@ -651,9 +1078,46 @@ export default function App() {
                 selectedDate={selectedDate}
                 onChangeDate={setSelectedDate}
                 dayLog={currentDayLog}
-                targets={state.targets}
+                targets={{
+                  kcal: physiology.adaptiveTargets.kcal,
+                  p: physiology.adaptiveTargets.p,
+                  c: physiology.adaptiveTargets.c,
+                  f: physiology.adaptiveTargets.f,
+                  fiber: physiology.adaptiveTargets.fiber,
+                  sodium: physiology.adaptiveTargets.sodium,
+                  waterMl: physiology.adaptiveTargets.waterMl,
+                  steps: physiology.adaptiveTargets.steps,
+                }}
                 goalPresets={state.goalPresets}
                 mealSections={state.generatedPlan?.mealSections || []}
+                physiology={physiology}
+                brief={activeBrief}
+                briefLoading={briefLoading}
+                healthSyncing={healthSyncing}
+                autoFlexEnabled={state.autoFlexEnabled}
+                personalMemory={state.personalMemory}
+                customFoods={state.customFoods}
+                user={user}
+                geminiApiKey={state.geminiApiKey}
+                weeklyCheckinDue={weeklyCheckinDue}
+                eveningGap={eveningGap}
+                showEveningBanner={showEveningBanner}
+                onChangeGoalMode={handleChangeGoalMode}
+                onToggleAutoFlex={handleToggleAutoFlex}
+                onRefreshBrief={() => void handleRefreshBrief(true)}
+                onSyncHealth={() => void syncHealthHistory(true)}
+                onOpenMemory={() => setShowMemoryModal(true)}
+                onOpenWeeklyCheckin={() => setShowWeeklyModal(true)}
+                onDismissEveningBanner={() => {
+                  setEveningDismissedDate(selectedDate);
+                  setForceEveningBanner(false);
+                }}
+                onChangeLoggingConfidence={handleChangeLoggingConfidence}
+                onCommitCommandItems={handleCommitCommandItems}
+                onUndoCommandItems={handleUndoCommandItems}
+                onApplyDayAdjustment={handleApplyDayAdjustment}
+                onClearDayAdjustment={handleClearDayAdjustment}
+                onSaveMemoryCandidate={handleSaveMemoryCandidate}
                 onApplyPreset={handleApplyPreset}
                 onUpdateItemQty={handleUpdateItemQty}
                 onStepItemQty={handleStepItemQty}
@@ -725,15 +1189,7 @@ export default function App() {
                 onOpenPremium={() =>
                   setPremiumModalContext('Desbloqueie Foto IA e recursos de IA por R$ 19,90/mês')
                 }
-                onSyncHealthConnect={async () => {
-                  const synced = await readHealthDaySummary(selectedDate);
-                  updateCurrentDay((day) => ({
-                    ...day,
-                    steps: synced.steps > 0 ? synced.steps : day.steps,
-                    weightKg: synced.weightKg ?? day.weightKg,
-                  }));
-                  return synced;
-                }}
+                onSyncHealthConnect={async () => syncHealthHistory(false)}
                 onSignOut={handleSignOut}
                 onUpdateTargets={(targets) =>
                   setState((prev) => {
@@ -742,6 +1198,7 @@ export default function App() {
                     return nextState;
                   })
                 }
+                onUpdateNotifications={handleUpdateNotifications}
                 onUpdateGeminiKey={(geminiApiKey) => setState((prev) => ({ ...prev, geminiApiKey }))}
                 onToggleTheme={() =>
                   setState((prev) => {
@@ -826,6 +1283,30 @@ export default function App() {
           onUpdateApiKey={(geminiApiKey) => setState((prev) => ({ ...prev, geminiApiKey }))}
           onClose={() => setScannerMeal(null)}
           onCommitItems={handleCommitScannedItems}
+        />
+      )}
+
+      {showMemoryModal && (
+        <PersonalMemoryModal
+          open={true}
+          memory={state.personalMemory}
+          onClose={() => setShowMemoryModal(false)}
+          onUpdateMemory={handleUpdatePersonalMemory}
+          onQuickLogUsual={handleQuickLogUsual}
+        />
+      )}
+
+      {showWeeklyModal && (
+        <WeeklyCheckinModal
+          open={true}
+          proposal={weeklyProposal}
+          memory={state.personalMemory}
+          user={user}
+          apiKey={state.geminiApiKey}
+          alreadyReviewed={weeklyAlreadyReviewed}
+          onClose={() => setShowWeeklyModal(false)}
+          onApplyProposal={(prop, nar) => handleCompleteWeeklyCheckin('applied', prop, nar)}
+          onKeepCurrent={(prop, nar) => handleCompleteWeeklyCheckin('kept', prop, nar)}
         />
       )}
 

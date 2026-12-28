@@ -50,6 +50,9 @@ export type AnalyticsEventName =
   | 'ai_scan_committed'
   | 'anamnese_ai_enhanced'
   | 'preset_switched'
+  | 'goal_mode_changed'
+  | 'ai_command_sent'
+  | 'weekly_checkin_completed'
   | 'water_logged'
   | 'fasting_toggled';
 

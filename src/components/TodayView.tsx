@@ -18,13 +18,25 @@ import {
   Sunset,
   Trash2,
 } from 'lucide-react';
+import type { User } from 'firebase/auth';
 import type {
+  DailyBriefData,
+  DayAdjustment,
   DayLog,
+  FoodItem,
+  GoalMode,
   GoalPreset,
   LoggedFoodItem,
+  LoggingConfidence,
   MealSectionId,
   MealSectionTarget,
+  PersonalMemory,
 } from '../types/dietamacro';
+import type { PhysiologyContext } from '../lib/physiologyEngine';
+import type { EveningGapStatus } from '../lib/weeklyCheckinEngine';
+import { AiCopilotHeader } from './AiCopilotHeader';
+import { EveningCheckinBanner } from './EveningCheckinBanner';
+import { UnifiedCommandBar } from './UnifiedCommandBar';
 import {
   calcItemMacros,
   formatBrDate,
@@ -49,6 +61,35 @@ interface TodayViewProps {
   };
   goalPresets: GoalPreset[];
   mealSections: MealSectionTarget[];
+  physiology: PhysiologyContext;
+  brief: DailyBriefData;
+  briefLoading: boolean;
+  healthSyncing: boolean;
+  autoFlexEnabled: boolean;
+  personalMemory: PersonalMemory;
+  customFoods: FoodItem[];
+  user: User | null;
+  geminiApiKey: string;
+  weeklyCheckinDue: boolean;
+  eveningGap: EveningGapStatus;
+  showEveningBanner: boolean;
+  onChangeGoalMode: (mode: GoalMode) => void;
+  onToggleAutoFlex: () => void;
+  onRefreshBrief: () => void;
+  onSyncHealth: () => void;
+  onOpenMemory: () => void;
+  onOpenWeeklyCheckin: () => void;
+  onDismissEveningBanner: () => void;
+  onChangeLoggingConfidence: (conf: LoggingConfidence) => void;
+  onCommitCommandItems: (
+    mealId: MealSectionId,
+    items: LoggedFoodItem[],
+    confidenceHint: LoggingConfidence
+  ) => void;
+  onUndoCommandItems: (mealId: MealSectionId, itemIds: string[]) => void;
+  onApplyDayAdjustment: (adj: DayAdjustment) => void;
+  onClearDayAdjustment: () => void;
+  onSaveMemoryCandidate: (kind: 'preference' | 'pattern', text: string) => void;
   onApplyPreset: (preset: GoalPreset) => void;
   onUpdateItemQty: (mealId: MealSectionId, itemId: string, qty: number) => void;
   onStepItemQty: (mealId: MealSectionId, itemId: string, delta: number) => void;
@@ -79,6 +120,31 @@ export const TodayView: React.FC<TodayViewProps> = ({
   targets,
   goalPresets,
   mealSections,
+  physiology,
+  brief,
+  briefLoading,
+  healthSyncing,
+  autoFlexEnabled,
+  personalMemory,
+  customFoods,
+  user,
+  geminiApiKey,
+  weeklyCheckinDue,
+  eveningGap,
+  showEveningBanner,
+  onChangeGoalMode,
+  onToggleAutoFlex,
+  onRefreshBrief,
+  onSyncHealth,
+  onOpenMemory,
+  onOpenWeeklyCheckin,
+  onDismissEveningBanner,
+  onChangeLoggingConfidence,
+  onCommitCommandItems,
+  onUndoCommandItems,
+  onApplyDayAdjustment,
+  onClearDayAdjustment,
+  onSaveMemoryCandidate,
   onApplyPreset,
   onUpdateItemQty,
   onStepItemQty,
@@ -298,6 +364,57 @@ export const TodayView: React.FC<TodayViewProps> = ({
           </button>
         </div>
       </div>
+
+      {/* AI Co-pilot Home Header: Morning Brief + Goal Mode + Physiology Strip */}
+      <AiCopilotHeader
+        physiology={physiology}
+        brief={brief}
+        briefLoading={briefLoading}
+        healthSyncing={healthSyncing}
+        autoFlexEnabled={autoFlexEnabled}
+        memoryCount={
+          personalMemory.usualMeals.length +
+          personalMemory.preferences.length +
+          personalMemory.patterns.length
+        }
+        weeklyCheckinDue={weeklyCheckinDue}
+        dayAdjustment={dayLog.dayAdjustment}
+        onChangeGoalMode={onChangeGoalMode}
+        onToggleAutoFlex={onToggleAutoFlex}
+        onRefreshBrief={onRefreshBrief}
+        onSyncHealth={onSyncHealth}
+        onOpenMemory={onOpenMemory}
+        onOpenWeeklyCheckin={onOpenWeeklyCheckin}
+        onChangeLoggingConfidence={onChangeLoggingConfidence}
+        onClearDayAdjustment={onClearDayAdjustment}
+      />
+
+      {/* Unified Multimodal Command Bar: Voice / Text / Photo -> Log | Coach | Adjust */}
+      <UnifiedCommandBar
+        physiology={physiology}
+        memory={personalMemory}
+        customFoods={customFoods}
+        user={user}
+        apiKey={geminiApiKey}
+        onOpenScanner={onOpenScanner}
+        onCommitLoggedItems={onCommitCommandItems}
+        onUndoLoggedItems={onUndoCommandItems}
+        onApplyDayAdjustment={onApplyDayAdjustment}
+        onSaveMemoryCandidate={onSaveMemoryCandidate}
+      />
+
+      {/* Evening 10-second Backfill Check-in Banner */}
+      {showEveningBanner && (
+        <EveningCheckinBanner
+          gap={eveningGap}
+          onQuickLogMissing={(mealId) => onOpenAddFood(mealId)}
+          onCloseDayConfidence={(conf) => {
+            onChangeLoggingConfidence(conf);
+            onDismissEveningBanner();
+          }}
+          onDismiss={onDismissEveningBanner}
+        />
+      )}
 
       {/* MOBILE Compact Calories-First Card (< md) — pulls meals right above the fold */}
       <section className="md:hidden bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-3.5 space-y-3 shadow-xs">
