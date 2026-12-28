@@ -10,7 +10,7 @@ Contador de calorias e macronutrientes **100% local-first e privado** inspirado 
   - **4 Refeições** (*Café da Manhã*, *Almoço*, *Lanche da Tarde*, *Jantar*) com ajuste inline de porções.
   - **Adição de Alimentos em 5 modos:** Refeições salvas, Recentes, **Tabela Brasileira (TACO/TBCA)** com medidas caseiras, busca online no **OpenFoodFacts Brasil** (nome ou código de barras EAN) e Alimento Personalizado (`4P + 4C + 9G`).
 - **Scanner de Prato com IA (Foto → Ingredientes):**
-  - Pipeline híbrido: detecta **Gemini Nano local** (`window.LanguageModel`) com fallback automático para **Gemini 2.5 Flash** (`responseSchema` JSON estruturado).
+  - Pipeline híbrido: detecta **Gemini Nano local** (`window.LanguageModel`) com fallback automático para **Gemini 3.5 Flash** (`responseSchema` JSON estruturado).
   - Campo aberto para ingredientes ocultos (*azeite, molhos*) + revisão itemizada 2D → 3D com ajuste proporcional de gramas.
   - A foto é processada em memória e descartada (apenas os macros em JSON são salvos).
 - **Anamnese Nutricional em 4 Seções:**

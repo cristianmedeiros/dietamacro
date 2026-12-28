@@ -167,7 +167,7 @@ Favoritos: ${form.favoriteFoods || 'Comida brasileira do dia a dia'}.`;
           enhanced = await enhancePlanWithGemini(form, offlinePlan, geminiApiKey);
         }
         setPlan(enhanced);
-        setAiMessage('Plano personalizado com sucesso via Gemini 2.5 Flash!');
+        setAiMessage('Plano personalizado com sucesso via Gemini 3.5 Flash!');
       } catch (err) {
         setAiMessage(
           `Plano offline calculado. Gemini indisponível agora (${err instanceof Error ? err.message : 'erro'}).`

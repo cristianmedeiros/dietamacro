@@ -3,7 +3,7 @@
 Backend gratuito em **Cloudflare Workers** (100.000 requisições/dia grátis) para:
 - Criar assinaturas mensais de **R$ 19,90/mês** no **Asaas** (Pix, Cartão de Crédito ou Boleto).
 - Receber webhooks do Asaas e ativar/cancelar `/users/{uid}/billing/subscription` no Cloud Firestore.
-- Servir o proxy do **Gemini 2.5 Flash** para usuários Premium (mantendo sua `GEMINI_API_KEY` 100% secreta).
+- Servir o proxy do **Gemini 3.5 Flash** para usuários Premium (mantendo sua `GEMINI_API_KEY` 100% secreta).
 
 ## Passo a passo para publicar (~5 minutos)
 

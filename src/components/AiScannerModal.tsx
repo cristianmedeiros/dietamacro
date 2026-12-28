@@ -103,8 +103,8 @@ export const AiScannerModal: React.FC<AiScannerModalProps> = ({
           setNanoStatus({
             supported: false,
             detail: isMobile
-              ? 'Navegadores móveis não expõem Gemini Nano Vision local. Usando Gemini 2.5 Flash.'
-              : 'Prompt API local (Gemini Nano) não ativa neste navegador. Usando Gemini 2.5 Flash.',
+              ? 'Navegadores móveis não expõem Gemini Nano Vision local. Usando Gemini 3.5 Flash.'
+              : 'Prompt API local (Gemini Nano) não ativa neste navegador. Usando Gemini 3.5 Flash.',
           });
           return;
         }
@@ -126,13 +126,13 @@ export const AiScannerModal: React.FC<AiScannerModalProps> = ({
         } else {
           setNanoStatus({
             supported: false,
-            detail: `Prompt API encontrada, mas visão retornou "${status}". Usando Gemini 2.5 Flash.`,
+            detail: `Prompt API encontrada, mas visão retornou "${status}". Usando Gemini 3.5 Flash.`,
           });
         }
       } catch {
         setNanoStatus({
           supported: false,
-          detail: 'Gemini Nano indisponível. Usando Gemini 2.5 Flash na nuvem.',
+          detail: 'Gemini Nano indisponível. Usando Gemini 3.5 Flash na nuvem.',
         });
       }
     }
@@ -209,7 +209,7 @@ export const AiScannerModal: React.FC<AiScannerModalProps> = ({
     setSummaryNote(
       'Prato brasileiro de exemplo carregado. Ajuste os pesos em gramas ou clique em "Analisar com IA".'
     );
-    setLastEngine('Exemplo BR (Pronto para Gemini 2.5 Flash)');
+    setLastEngine('Exemplo BR (Pronto para Gemini 3.5 Flash)');
   };
 
   const hydrateStaged = (
@@ -310,7 +310,7 @@ ${
           }
         }
       } catch (err) {
-        console.warn('Gemini Nano falhou, usando Gemini 2.5 Flash:', err);
+        console.warn('Gemini Nano falhou, usando Gemini 3.5 Flash:', err);
       }
     }
 
@@ -326,7 +326,7 @@ ${
         hydrateStaged(
           result.ingredients || [],
           result.mealSummaryNote,
-          'DietaMacro IA (Gemini 2.5 Flash)'
+          'DietaMacro IA (Gemini 3.5 Flash)'
         );
         setIsAnalyzing(false);
         return;
@@ -339,7 +339,7 @@ ${
       }
     }
 
-    // 2. Cloud Gemini 2.5 Flash (BYOK fallback)
+    // 2. Cloud Gemini 3.5 Flash (BYOK fallback)
     if (!apiKey.trim()) {
       if (activeSampleId) {
         const sample = BRAZILIAN_SAMPLE_PLATES.find((s) => s.id === activeSampleId);
@@ -397,7 +397,7 @@ ${
       };
 
       const res = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${apiKey.trim()}`,
+        `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash:generateContent?key=${apiKey.trim()}`,
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -431,10 +431,10 @@ ${
       }
       const result = await res.json();
       const rawText = result?.candidates?.[0]?.content?.parts?.[0]?.text;
-      if (!rawText) throw new Error('Resposta vazia do Gemini 2.5 Flash.');
+      if (!rawText) throw new Error('Resposta vazia do Gemini 3.5 Flash.');
 
       const parsed = JSON.parse(rawText);
-      hydrateStaged(parsed.ingredients || [], parsed.mealSummaryNote, 'Gemini 2.5 Flash');
+      hydrateStaged(parsed.ingredients || [], parsed.mealSummaryNote, 'Gemini 3.5 Flash');
     } catch (err) {
       setAiError(
         `Erro ao consultar Gemini Vision (${err instanceof Error ? err.message : 'Verifique sua chave API'}).`
@@ -544,7 +544,7 @@ ${
           ) : (
             <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-blue-100 dark:bg-blue-950 text-blue-800 dark:text-blue-300 font-semibold">
               <Cloud className="w-3.5 h-3.5" />
-              <span>Gemini 2.5 Flash</span>
+              <span>Gemini 3.5 Flash</span>
             </span>
           )}
           <span className="text-[11px] text-slate-500 dark:text-slate-400 hidden md:inline">
@@ -558,8 +558,8 @@ ${
           onChange={(e) => setEnginePref(e.target.value as typeof enginePref)}
           className="bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg px-2 py-1 text-xs font-semibold"
         >
-          <option value="auto">Auto (Nano Local → Gemini 2.5 Flash)</option>
-          <option value="cloud">Gemini 2.5 Flash (Nuvem)</option>
+          <option value="auto">Auto (Nano Local → Gemini 3.5 Flash)</option>
+          <option value="cloud">Gemini 3.5 Flash (Nuvem)</option>
           <option value="nano" disabled={!nanoStatus.supported}>
             Apenas Gemini Nano {!nanoStatus.supported ? '(Indisponível)' : ''}
           </option>

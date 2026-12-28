@@ -575,7 +575,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <span>Chave API Gemini (Opcional — BYOK)</span>
             </h3>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              Usada apenas para o Scanner de Foto de Prato e para personalizar a Anamnese com Gemini 2.5 Flash. Armazenada somente no seu navegador.
+              Usada apenas para o Scanner de Foto de Prato e para personalizar a Anamnese com Gemini 3.5 Flash. Armazenada somente no seu navegador.
             </p>
             <input
               type="password"

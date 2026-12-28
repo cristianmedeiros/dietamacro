@@ -1,5 +1,5 @@
 /**
- * DietaMacro Billing (Asaas R$ 19,90/mês) + Premium AI Proxy (Gemini 2.5 Flash)
+ * DietaMacro Billing (Asaas R$ 19,90/mês) + Premium AI Proxy (Gemini 3.5 Flash)
  * Runs on Cloudflare Workers (Free Tier: 100,000 requests/day).
  *
  * Required Wrangler Secrets (set via `npx wrangler secret put <NAME>`):
@@ -483,7 +483,7 @@ export default {
         return jsonResponse({ ok: true }, 200, req, env);
       }
 
-      // 5. AI Proxy: Meal Photo Scanner (Gemini 2.5 Flash — hides GEMINI_API_KEY from browser)
+      // 5. AI Proxy: Meal Photo Scanner (Gemini 3.5 Flash — hides GEMINI_API_KEY from browser)
       if (url.pathname === '/api/ai/scan-meal' && req.method === 'POST') {
         const freeBeta = env.FREE_BETA_UNLOCK_PREMIUM === 'true';
         let uid: string | null = null;
@@ -546,7 +546,7 @@ export default {
         };
 
         const geminiRes = await fetch(
-          `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${env.GEMINI_API_KEY}`,
+          `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash:generateContent?key=${env.GEMINI_API_KEY}`,
           {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -599,7 +599,7 @@ export default {
         return jsonResponse(JSON.parse(rawText), 200, req, env);
       }
 
-      // 6. AI Proxy: Anamnese Plan Personalization (Gemini 2.5 Flash)
+      // 6. AI Proxy: Anamnese Plan Personalization (Gemini 3.5 Flash)
       if (url.pathname === '/api/ai/enhance-plan' && req.method === 'POST') {
         const freeBeta = env.FREE_BETA_UNLOCK_PREMIUM === 'true';
         let uid: string | null = null;
@@ -658,7 +658,7 @@ export default {
         };
 
         const geminiRes = await fetch(
-          `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${env.GEMINI_API_KEY}`,
+          `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash:generateContent?key=${env.GEMINI_API_KEY}`,
           {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -687,7 +687,7 @@ export default {
         return jsonResponse(JSON.parse(rawText), 200, req, env);
       }
 
-      // 7. AI Proxy: Daily Physiology Brief (Gemini 2.5 Flash — calm, objective, data-driven PT-BR coach)
+      // 7. AI Proxy: Daily Physiology Brief (Gemini 3.5 Flash — calm, objective, data-driven PT-BR coach)
       if (url.pathname === '/api/ai/daily-brief' && req.method === 'POST') {
         const freeBeta = env.FREE_BETA_UNLOCK_PREMIUM === 'true';
         let uid: string | null = null;
@@ -752,7 +752,7 @@ export default {
         ].join('\n');
 
         const geminiRes = await fetch(
-          `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${env.GEMINI_API_KEY}`,
+          `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash:generateContent?key=${env.GEMINI_API_KEY}`,
           {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -951,7 +951,7 @@ export default {
         }
 
         const geminiRes = await fetch(
-          `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${env.GEMINI_API_KEY}`,
+          `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash:generateContent?key=${env.GEMINI_API_KEY}`,
           {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -982,7 +982,7 @@ export default {
         return jsonResponse(JSON.parse(rawText), 200, req, env);
       }
 
-      // 9. AI Proxy: Weekly Adaptive Check-in Narrative (Gemini 2.5 Flash)
+      // 9. AI Proxy: Weekly Adaptive Check-in Narrative (Gemini 3.5 Flash)
       if (url.pathname === '/api/ai/weekly-review' && req.method === 'POST') {
         const freeBeta = env.FREE_BETA_UNLOCK_PREMIUM === 'true';
         let uid: string | null = null;
@@ -1044,7 +1044,7 @@ export default {
         ].join('\n');
 
         const geminiRes = await fetch(
-          `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${env.GEMINI_API_KEY}`,
+          `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash:generateContent?key=${env.GEMINI_API_KEY}`,
           {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
