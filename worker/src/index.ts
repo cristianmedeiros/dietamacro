@@ -42,6 +42,17 @@ function jsonResponse(data: unknown, status: number, req: Request, env: Env): Re
   });
 }
 
+async function readGeminiErrorDetail(res: Response): Promise<string> {
+  try {
+    const raw = await res.text();
+    const parsed = JSON.parse(raw) as { error?: { message?: string; status?: string } };
+    const msg = parsed?.error?.message || raw.slice(0, 200);
+    return `Gemini HTTP ${res.status}${msg ? `: ${msg}` : ''}`;
+  } catch {
+    return `Gemini HTTP ${res.status}`;
+  }
+}
+
 // --- Base64URL helpers ---
 function b64UrlToUint8(b64url: string): Uint8Array {
   const pad = '='.repeat((4 - (b64url.length % 4)) % 4);
@@ -585,7 +596,9 @@ export default {
         );
 
         if (!geminiRes.ok) {
-          return jsonResponse({ error: `Gemini HTTP ${geminiRes.status}` }, 502, req, env);
+          const detail = await readGeminiErrorDetail(geminiRes);
+          console.error('Gemini error:', detail);
+          return jsonResponse({ error: detail }, 502, req, env);
         }
         const result = (await geminiRes.json()) as {
           candidates?: { content?: { parts?: { text?: string }[] } }[];
@@ -673,7 +686,9 @@ export default {
         );
 
         if (!geminiRes.ok) {
-          return jsonResponse({ error: `Gemini HTTP ${geminiRes.status}` }, 502, req, env);
+          const detail = await readGeminiErrorDetail(geminiRes);
+          console.error('Gemini error:', detail);
+          return jsonResponse({ error: detail }, 502, req, env);
         }
         const result = (await geminiRes.json()) as {
           candidates?: { content?: { parts?: { text?: string }[] } }[];
@@ -782,7 +797,9 @@ export default {
         );
 
         if (!geminiRes.ok) {
-          return jsonResponse({ error: `Gemini HTTP ${geminiRes.status}` }, 502, req, env);
+          const detail = await readGeminiErrorDetail(geminiRes);
+          console.error('Gemini error:', detail);
+          return jsonResponse({ error: detail }, 502, req, env);
         }
         const result = (await geminiRes.json()) as {
           candidates?: { content?: { parts?: { text?: string }[] } }[];
@@ -968,7 +985,9 @@ export default {
         );
 
         if (!geminiRes.ok) {
-          return jsonResponse({ error: `Gemini HTTP ${geminiRes.status}` }, 502, req, env);
+          const detail = await readGeminiErrorDetail(geminiRes);
+          console.error('Gemini error:', detail);
+          return jsonResponse({ error: detail }, 502, req, env);
         }
         const result = (await geminiRes.json()) as {
           candidates?: { content?: { parts?: { text?: string }[] } }[];
@@ -1075,7 +1094,9 @@ export default {
         );
 
         if (!geminiRes.ok) {
-          return jsonResponse({ error: `Gemini HTTP ${geminiRes.status}` }, 502, req, env);
+          const detail = await readGeminiErrorDetail(geminiRes);
+          console.error('Gemini error:', detail);
+          return jsonResponse({ error: detail }, 502, req, env);
         }
         const result = (await geminiRes.json()) as {
           candidates?: { content?: { parts?: { text?: string }[] } }[];
